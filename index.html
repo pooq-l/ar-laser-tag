@@ -39,11 +39,12 @@ input{font-size:28px;text-align:center;letter-spacing:8px;width:200px;padding:12
 
 <div id="lobby" class="screen">
   <h1>🎯 AR対戦ゲーム</h1>
-  <p id="msg">胸に色の目印を付けて撃ち合うゲーム。<br>部屋を作る人は<b style="color:#ff8a80">赤</b>、入る人は<b style="color:#82b1ff">青</b>の目印を付けてね。</p>
+  <p id="msg">相手の体を画面の真ん中に入れて撃つゲーム。<br>目印はいらないよ（色判定に切り替えたときだけ、作る人=赤・入る人=青の目印）。</p>
+  <button id="judgeBtn" class="sub">判定：人（タップで色に切替）</button>
   <button id="createBtn">部屋を作る（赤）</button>
   <input id="codeIn" inputmode="numeric" maxlength="4" placeholder="コード">
   <button id="joinBtn" class="sub">コードで入る（青）</button>
-  <button id="practiceBtn" class="sub">1人練習（赤い物を撃つ）</button>
+  <button id="practiceBtn" class="sub">1人練習</button>
 </div>
 
 <div id="hud">
@@ -63,6 +64,8 @@ const $=id=>document.getElementById(id);
 const v=$('v'),cv=$('cv'),ctx=cv.getContext('2d',{willReadFrequently:true});
 let peer=null,conn=null,mode=null,myColor=null,targetColor='red';
 let myHP=100,oppHP=100,ammo=6,reloading=false,finished=false,lastShot=0,detected=null;
+let judge='person',personDetector=null,personReady=false,frameCount=0;
+$('judgeBtn').onclick=()=>{judge=judge==='person'?'color':'person';$('judgeBtn').textContent=judge==='person'?'判定：人（タップで色に切替）':'判定：色目印（タップで人に切替）'};
 
 function setMsg(t){$('msg').innerHTML=t}
 function updateHUD(){
@@ -125,10 +128,33 @@ $('joinBtn').onclick=()=>{
 $('practiceBtn').onclick=async()=>{
   mode='practice';targetColor='red';
   try{await startCamera()}catch(e){setMsg('カメラ起動に失敗: '+e.name);return}
-  enterGame('赤い物を画面の真ん中に入れて撃とう');
+  enterGame(judge==='person'?'人を画面の真ん中に入れて撃とう':'赤い物を画面の真ん中に入れて撃とう');
 };
 
+function showBox(){
+  const box=$('lockBox');box.style.display='block';
+  box.style.left=detected.minX*100+'vw';box.style.top=detected.minY*100+'dvh';
+  box.style.width=(detected.maxX-detected.minX)*100+'vw';box.style.height=(detected.maxY-detected.minY)*100+'dvh';
+  const d=Math.hypot(detected.cx-.5,detected.cy-.5);
+  $('cross').classList.toggle('lock',d<.14);
+}
 function detectLoop(){
+  frameCount++;
+  if(judge==='person'&&personReady&&v.readyState>=2&&frameCount%2===0){
+    try{
+      const res=personDetector.detectForVideo(v,performance.now());
+      const dets=(res.detections||[]).filter(d=>d.boundingBox);
+      if(dets.length){
+        dets.sort((a,b)=>(b.boundingBox.width*b.boundingBox.height)-(a.boundingBox.width*a.boundingBox.height));
+        const bb=dets[0].boundingBox,W=v.videoWidth||1,H=v.videoHeight||1;
+        detected={minX:bb.originX/W,maxX:(bb.originX+bb.width)/W,minY:bb.originY/H,maxY:(bb.originY+bb.height)/H};
+        detected.cx=(detected.minX+detected.maxX)/2;detected.cy=(detected.minY+detected.maxY)/2;
+        showBox();
+      }else{detected=null;$('lockBox').style.display='none';$('cross').classList.remove('lock')}
+    }catch(e){}
+    requestAnimationFrame(detectLoop);return;
+  }
+  if(judge==='person'&&!personReady){requestAnimationFrame(detectLoop);return}
   if(v.readyState>=2){
     ctx.drawImage(v,0,0,192,144);
     const img=ctx.getImageData(0,0,192,144).data;
@@ -140,11 +166,7 @@ function detectLoop(){
     }
     if(n>=12){
       detected={cx:sx/n/192,cy:sy/n/144,minX:minX/192,maxX:maxX/192,minY:minY/144,maxY:maxY/144};
-      const box=$('lockBox');box.style.display='block';
-      box.style.left=detected.minX*100+'vw';box.style.top=detected.minY*100+'dvh';
-      box.style.width=(detected.maxX-detected.minX)*100+'vw';box.style.height=(detected.maxY-detected.minY)*100+'dvh';
-      const d=Math.hypot(detected.cx-.5,detected.cy-.5);
-      $('cross').classList.toggle('lock',d<.14);
+      showBox();
     }else{detected=null;$('lockBox').style.display='none';$('cross').classList.remove('lock')}
   }
   requestAnimationFrame(detectLoop);
@@ -171,4 +193,14 @@ $('shoot').onclick=()=>{
 };
 $('rematchBtn').onclick=()=>{if(!finished)return;if(mode!=='practice'&&conn&&conn.open)conn.send({type:'rematch'});resetGame()};
 $('backBtn').onclick=()=>location.reload();
-</script></body></html>
+</script><script type="module">
+try{
+  const {FilesetResolver,ObjectDetector}=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  personDetector=await ObjectDetector.createFromOptions(vision,{
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'},
+    runningMode:'VIDEO',scoreThreshold:0.4,categoryAllowlist:['person']});
+  personReady=true;
+}catch(e){console.warn('person detector failed',e)}
+</script>
+</body></html>
