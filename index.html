@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>カメラテスト</title>
+<style>body{margin:0;font-family:sans-serif;background:#111;color:#fff;text-align:center}
+video{width:100vw;height:70dvh;object-fit:cover;background:#000}
+button{font-size:22px;padding:16px 28px;margin:16px;border:0;border-radius:999px;background:#ffd400;font-weight:700}
+#msg{padding:0 16px;line-height:1.6}</style></head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<div><button id="b">カメラを起動</button></div>
+<p id="msg">ボタンを押して、許可ダイアログが出たら「許可」してね。</p>
+<script>
+const v=document.getElementById('v'),m=document.getElementById('msg');
+document.getElementById('b').onclick=async()=>{
+  m.textContent='起動中…';
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    v.srcObject=s; await v.play();
+    m.textContent='成功！カメラ映像が映ってるはず。';
+  }catch(e){ m.textContent='失敗: '+(e&&e.name?e.name:e); }
+};
+</script></body></html>
