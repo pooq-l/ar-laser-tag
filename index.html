@@ -1,23 +1,174 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>カメラテスト</title>
-<style>body{margin:0;font-family:sans-serif;background:#111;color:#fff;text-align:center}
-video{width:100vw;height:70dvh;object-fit:cover;background:#000}
-button{font-size:22px;padding:16px 28px;margin:16px;border:0;border-radius:999px;background:#ffd400;font-weight:700}
-#msg{padding:0 16px;line-height:1.6}</style></head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>AR対戦ゲーム</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:sans-serif;background:#111;color:#fff;overflow:hidden}
+#v{position:fixed;inset:0;width:100vw;height:100dvh;object-fit:cover;background:#000}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:#111;z-index:5}
+h1{margin:0;font-size:30px}
+button{font-size:20px;font-weight:700;padding:16px 28px;border:0;border-radius:999px;background:#ffd400;color:#111;min-width:240px}
+button.sub{background:#333;color:#fff}
+input{font-size:28px;text-align:center;letter-spacing:8px;width:200px;padding:12px;border-radius:14px;border:2px solid #555;background:#222;color:#fff}
+#msg{line-height:1.7;color:#ddd;max-width:340px}
+#hud{position:fixed;inset:0;z-index:4;display:none;pointer-events:none}
+.bar{position:absolute;left:14px;right:14px;height:22px;background:rgba(0,0,0,.55);border:2px solid #fff;border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;width:100%;transition:width .25s}
+#oppBar{top:calc(env(safe-area-inset-top) + 14px)}#oppBar i{background:#ff5252}
+#myBar{bottom:calc(env(safe-area-inset-bottom) + 118px)}#myBar i{background:#40c4ff}
+.bar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;text-shadow:0 1px 2px #000}
+#cross{position:absolute;left:50%;top:50%;width:74px;height:74px;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:50%}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff}
+#cross:before{left:50%;top:-16px;width:3px;height:106px;transform:translateX(-50%)}
+#cross:after{top:50%;left:-16px;height:3px;width:106px;transform:translateY(-50%)}
+#cross.lock{border-color:#ffd400;box-shadow:0 0 24px #ffd400}
+#lockBox{position:absolute;border:3px solid #ffd400;border-radius:10px;display:none}
+#shoot{position:absolute;right:22px;bottom:calc(env(safe-area-inset-bottom) + 24px);width:104px;height:104px;min-width:0;border-radius:50%;background:#ff5252;color:#fff;font-size:22px;pointer-events:auto}
+#ammo{position:absolute;left:20px;bottom:calc(env(safe-area-inset-bottom) + 34px);font-size:24px;font-weight:700;text-shadow:0 2px 4px #000}
+#status{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 48px);text-align:center;font-weight:700;text-shadow:0 2px 4px #000}
+#flash{position:fixed;inset:0;background:rgba(255,0,0,.45);z-index:6;display:none;pointer-events:none}
+#result{position:fixed;inset:0;z-index:7;display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:rgba(0,0,0,.72);text-align:center}
+#result b{font-size:56px}
+.hidden{display:none!important}
+</style></head>
 <body>
 <video id="v" autoplay playsinline muted></video>
-<div><button id="b">カメラを起動</button></div>
-<p id="msg">ボタンを押して、許可ダイアログが出たら「許可」してね。</p>
+<canvas id="cv" width="192" height="144" class="hidden"></canvas>
+
+<div id="lobby" class="screen">
+  <h1>🎯 AR対戦ゲーム</h1>
+  <p id="msg">胸に色の目印を付けて撃ち合うゲーム。<br>部屋を作る人は<b style="color:#ff8a80">赤</b>、入る人は<b style="color:#82b1ff">青</b>の目印を付けてね。</p>
+  <button id="createBtn">部屋を作る（赤）</button>
+  <input id="codeIn" inputmode="numeric" maxlength="4" placeholder="コード">
+  <button id="joinBtn" class="sub">コードで入る（青）</button>
+  <button id="practiceBtn" class="sub">1人練習（赤い物を撃つ）</button>
+</div>
+
+<div id="hud">
+  <div class="bar" id="oppBar"><i></i><span>相手 HP 100</span></div>
+  <div id="status"></div>
+  <div id="lockBox"></div>
+  <div id="cross"></div>
+  <div class="bar" id="myBar"><i></i><span>自分 HP 100</span></div>
+  <div id="ammo">●●●●●●</div>
+  <button id="shoot">撃つ</button>
+</div>
+<div id="flash"></div>
+<div id="result"><b id="resultText"></b><button id="rematchBtn">再戦</button><button id="backBtn" class="sub">ロビーに戻る</button></div>
+
 <script>
-const v=document.getElementById('v'),m=document.getElementById('msg');
-document.getElementById('b').onclick=async()=>{
-  m.textContent='起動中…';
-  try{
-    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-    v.srcObject=s; await v.play();
-    m.textContent='成功！カメラ映像が映ってるはず。';
-  }catch(e){ m.textContent='失敗: '+(e&&e.name?e.name:e); }
+const $=id=>document.getElementById(id);
+const v=$('v'),cv=$('cv'),ctx=cv.getContext('2d',{willReadFrequently:true});
+let peer=null,conn=null,mode=null,myColor=null,targetColor='red';
+let myHP=100,oppHP=100,ammo=6,reloading=false,finished=false,lastShot=0,detected=null;
+
+function setMsg(t){$('msg').innerHTML=t}
+function updateHUD(){
+  document.querySelector('#oppBar i').style.width=Math.max(0,oppHP)+'%';
+  document.querySelector('#oppBar span').textContent=(mode==='practice'?'的':'相手')+' HP '+Math.max(0,oppHP);
+  document.querySelector('#myBar i').style.width=Math.max(0,myHP)+'%';
+  document.querySelector('#myBar span').textContent='自分 HP '+Math.max(0,myHP);
+  $('ammo').textContent=reloading?'リロード中…':'●'.repeat(ammo)+'○'.repeat(6-ammo);
+}
+async function startCamera(){
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+  v.srcObject=s;await v.play();
+}
+function enterGame(status){
+  $('lobby').classList.add('hidden');$('hud').style.display='block';
+  $('status').textContent=status;updateHUD();requestAnimationFrame(detectLoop);
+}
+function resetGame(){myHP=100;oppHP=100;ammo=6;reloading=false;finished=false;$('result').style.display='none';updateHUD()}
+function finish(win){
+  finished=true;$('resultText').textContent=win?'WIN 🏆':'LOSE';
+  $('result').style.display='flex';if(navigator.vibrate)navigator.vibrate(win?[80,60,80]:300);
+}
+function beep(f,d){try{const a=new (window.AudioContext||window.webkitAudioContext)();const o=a.createOscillator(),g=a.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+d)}catch(e){}}
+
+function setupConn(c){
+  conn=c;
+  c.on('open',async()=>{
+    try{await startCamera()}catch(e){setMsg('カメラ起動に失敗: '+e.name);return}
+    enterGame('接続できた！相手の目印を狙って撃とう');
+  });
+  c.on('data',d=>{
+    if(d.type==='hit'&&!finished){
+      myHP-=d.dmg;updateHUD();
+      $('flash').style.display='block';setTimeout(()=>$('flash').style.display='none',180);
+      if(navigator.vibrate)navigator.vibrate(200);beep(160,.2);
+      if(myHP<=0)finish(false);
+    }
+    if(d.type==='rematch'&&finished)resetGame();
+  });
+  c.on('close',()=>{$('status').textContent='相手が切断したよ'});
+}
+
+$('createBtn').onclick=()=>{
+  mode='host';myColor='red';targetColor='blue';
+  const code=String(Math.floor(1000+Math.random()*9000));
+  setMsg('部屋コード <b style="font-size:34px;letter-spacing:6px">'+code+'</b><br>相手に伝えて、入ってくるのを待ってね…');
+  peer=new Peer('ar-laser-tag-'+code);
+  peer.on('connection',setupConn);
+  peer.on('error',e=>setMsg('接続エラー: '+e.type+'<br>もう一度試してね'));
 };
+$('joinBtn').onclick=()=>{
+  const code=$('codeIn').value.trim();
+  if(code.length!==4){setMsg('4桁のコードを入れてね');return}
+  mode='guest';myColor='blue';targetColor='red';
+  setMsg('接続中…');
+  peer=new Peer();
+  peer.on('open',()=>setupConn(peer.connect('ar-laser-tag-'+code,{reliable:true})));
+  peer.on('error',e=>setMsg('接続エラー: '+e.type+'<br>コードを確認してね'));
+};
+$('practiceBtn').onclick=async()=>{
+  mode='practice';targetColor='red';
+  try{await startCamera()}catch(e){setMsg('カメラ起動に失敗: '+e.name);return}
+  enterGame('赤い物を画面の真ん中に入れて撃とう');
+};
+
+function detectLoop(){
+  if(v.readyState>=2){
+    ctx.drawImage(v,0,0,192,144);
+    const img=ctx.getImageData(0,0,192,144).data;
+    let n=0,sx=0,sy=0,minX=999,maxX=-1,minY=999,maxY=-1;
+    for(let y=0;y<144;y+=2)for(let x=0;x<192;x+=2){
+      const i=(y*192+x)*4,r=img[i],g=img[i+1],b=img[i+2];
+      const hit=targetColor==='red'?(r>140&&r-g>65&&r-b>65):(b>110&&b-r>55&&b-g>25);
+      if(hit){n++;sx+=x;sy+=y;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y}
+    }
+    if(n>=12){
+      detected={cx:sx/n/192,cy:sy/n/144,minX:minX/192,maxX:maxX/192,minY:minY/144,maxY:maxY/144};
+      const box=$('lockBox');box.style.display='block';
+      box.style.left=detected.minX*100+'vw';box.style.top=detected.minY*100+'dvh';
+      box.style.width=(detected.maxX-detected.minX)*100+'vw';box.style.height=(detected.maxY-detected.minY)*100+'dvh';
+      const d=Math.hypot(detected.cx-.5,detected.cy-.5);
+      $('cross').classList.toggle('lock',d<.14);
+    }else{detected=null;$('lockBox').style.display='none';$('cross').classList.remove('lock')}
+  }
+  requestAnimationFrame(detectLoop);
+}
+
+$('shoot').onclick=()=>{
+  const now=Date.now();
+  if(finished||reloading||ammo<=0||now-lastShot<300)return;
+  lastShot=now;ammo--;beep(880,.07);
+  let dmg=0;
+  if(detected){
+    const d=Math.hypot(detected.cx-.5,detected.cy-.5);
+    if(d<.09)dmg=25;
+    else if(detected.minX<=.5&&detected.maxX>=.5&&detected.minY<=.5&&detected.maxY>=.5)dmg=12;
+  }
+  if(dmg>0){
+    oppHP-=dmg;beep(1320,.12);if(navigator.vibrate)navigator.vibrate(60);
+    $('status').textContent='命中！ -'+dmg;
+    if(mode!=='practice'&&conn&&conn.open)conn.send({type:'hit',dmg});
+    if(oppHP<=0)finish(true);
+  }else $('status').textContent='外れた';
+  if(ammo===0){reloading=true;setTimeout(()=>{ammo=6;reloading=false;updateHUD()},1600)}
+  updateHUD();
+};
+$('rematchBtn').onclick=()=>{if(!finished)return;if(mode!=='practice'&&conn&&conn.open)conn.send({type:'rematch'});resetGame()};
+$('backBtn').onclick=()=>location.reload();
 </script></body></html>
